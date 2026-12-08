@@ -2,7 +2,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0f4c5c">
-<meta name="description" content="Heritage Hub Federal Credit Union — internal ledger, statements, bank reconciliation, NCUA 5300 and FinCEN 314(a) dashboard. Authorized staff only.">
+<meta name="description" content="Heritage Hub Federal Credit Union — ledger, statements, bank reconciliation, NCUA 5300 and FinCEN 314(a) dashboard, live from CU*Answers. Authorized staff only.">
 <meta name="robots" content="noindex,nofollow">
 <link rel="icon" type="image/jpeg" href="hhfcu-favicon.jpg">
 <meta property="og:type" content="website">
@@ -11,8 +11,7 @@
 <meta property="og:description" content="Ledger, statements, bank reconciliation, NCUA 5300 and FinCEN 314(a) — live from CU*Answers. Authorized staff only.">
 <meta property="og:url" content="https://nubridgemd1.github.io/heritage-hub-data/">
 <meta property="og:image" content="https://nubridgemd1.github.io/heritage-hub-data/og-image.png">
-<meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="630">
+<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Heritage Hub Data">
 <meta name="twitter:description" content="Ledger & compliance dashboard, live from CU*Answers. Authorized staff only.">
@@ -286,7 +285,7 @@ const REG_CONFIG = {
 };
 
 /* ============================ STATE ============================ */
-const LS="hhfcu_ledger_v4";
+const LS="hhfcu_ledger_v5";
 let DB=load();
 function load(){ try{const r=localStorage.getItem(LS);if(r)return JSON.parse(r);}catch(e){} return seed(); }
 function save(){ try{localStorage.setItem(LS,JSON.stringify(DB));}catch(e){} }
@@ -393,7 +392,7 @@ function seed(){
         s("Sandra Beltran","1969-09-05","El Paso","TX","Individual")
       ],
       searches:[] },
-    connection:{ url:"", token:"", auto:false, intervalMin:60, lastSync:null }
+    connection:{ url:"https://heritage-hub-data-api.fern-swift.workers.dev", token:"", auto:false, intervalMin:60, lastSync:null }
   };
 }
 function m(acct,name,dob,ssn,city,st,open){return{acct,name,dob,ssn,city,st,open,status:"Active"};}
@@ -520,16 +519,47 @@ function updateSrcPill(){const c=DB.connection||{},st=c._status;
 function timeAgo(iso){if(!iso)return"";const s=(Date.now()-new Date(iso))/1000;if(s<60)return"just now";if(s<3600)return Math.floor(s/60)+"m ago";if(s<86400)return Math.floor(s/3600)+"h ago";return new Date(iso).toLocaleDateString();}
 let autoTimer=null;
 function startAuto(){clearInterval(autoTimer);const c=DB.connection||{};if(c.auto&&c.url)autoTimer=setInterval(()=>refreshFromSource(false),Math.max(5,+c.intervalMin||60)*60000);}
+function apiBase(){return ((DB.connection&&DB.connection.url)||"").replace(/\/+$/,"").replace(/\/data$/,"");}
+function apiHeaders(){const h={"Content-Type":"application/json"};const t=DB.connection&&DB.connection.token;if(t)h.Authorization="Bearer "+t;if(SESSION)h["X-User"]=SESSION.u;return h;}
+async function apiReq(path,method,body){const res=await fetch(apiBase()+path,{method:method||"GET",headers:apiHeaders(),cache:"no-store",body:body?JSON.stringify(body):undefined});const data=await res.json().catch(()=>({}));if(!res.ok)throw new Error(data.error||("HTTP "+res.status));return data;}
 async function refreshFromSource(manual){const c=DB.connection=DB.connection||{url:"",token:""};
-  if(!c.url){toast("Add your CU*Answers connector URL first.");if(CUR!=="import")go("import");return;}
+  if(!apiBase()){toast("Add the database connector URL first.");if(CUR!=="import")go("import");return;}
   c._status="syncing";updateSrcPill();
-  try{const headers={Accept:"application/json"};if(c.token)headers.Authorization="Bearer "+c.token;
-    const res=await fetch(c.url,{headers,cache:"no-store"});if(!res.ok)throw new Error("HTTP "+res.status);
-    const data=await res.json();applyLivePayload(data);
+  try{const data=await apiReq("/data","GET");applyLivePayload(data);
     c.lastSync=new Date().toISOString();c._status="ok";DB.sample=false;
-    if(data.period)DB.meta.period=data.period;DB.meta.importedFrom="CU*Answers live connection";
-    save();toast("Refreshed from CU*Answers.");renderAll();
-  }catch(e){c._status="error";updateSrcPill();toast("Refresh failed: "+e.message+" — check the connector URL / CORS / token.");}}
+    if(data.period)DB.meta.period=data.period;DB.meta.importedFrom="Heritage Hub database (live)";
+    save();toast("Refreshed from the database.");renderAll();
+  }catch(e){c._status="error";updateSrcPill();toast("Refresh failed: "+e.message+(/401/.test(e.message)?" — enter the access token under Live connection.":""));}}
+function needConn(){if(!apiBase()){toast("Set the connector first (CU*Answers Data → Live connection).");go("import");return true;}if(!(DB.connection&&DB.connection.token)){toast("Enter the database access token (Live connection) to make changes.");go("import");return true;}return false;}
+function memberOpts(){return (DB.members||[]).map(m=>`<option value="${esc(m.acct)}">${esc(m.acct)} · ${esc(m.name)}</option>`).join("");}
+function newMemberForm(){if(needConn())return;openOv("New member",`
+  <div class="row"><div style="flex:1;min-width:120px"><label class="f">Member # (base)</label><input id="nmBase" placeholder="e.g. 1009" autocapitalize="none"></div><div style="flex:2;min-width:160px"><label class="f">Full name</label><input id="nmName" placeholder="Jane A. Doe"></div></div>
+  <div class="row" style="margin-top:8px"><div style="flex:1;min-width:120px"><label class="f">Date of birth</label><input id="nmDob" type="date"></div><div style="flex:1;min-width:120px"><label class="f">SSN/TIN (masked)</label><input id="nmTin" placeholder="xxx-xx-0000"></div></div>
+  <div class="row" style="margin-top:8px"><div style="flex:2;min-width:120px"><label class="f">City</label><input id="nmCity"></div><div style="flex:1;min-width:70px"><label class="f">State</label><input id="nmState" value="TX"></div><div style="flex:1;min-width:120px"><label class="f">Joined</label><input id="nmJoin" type="date"></div></div>
+  <div class="chip crit" id="nmErr" hidden style="margin-top:10px"></div>
+  <div class="flow" style="margin-top:14px;justify-content:flex-end"><button class="btn ghost" onclick="closeOv()">Cancel</button><button class="btn" onclick="saveNewMember()">Create member</button></div>`);}
+async function saveNewMember(){const b={member_base:el("nmBase").value.trim(),name:el("nmName").value.trim(),dob:el("nmDob").value,tin:el("nmTin").value.trim(),city:el("nmCity").value.trim(),state:el("nmState").value.trim(),join_date:el("nmJoin").value};
+  const er=el("nmErr");if(!b.member_base||!b.name){er.textContent="Member # and name are required.";er.hidden=false;return;}
+  try{await apiReq("/members","POST",b);closeOv();toast("Member "+b.member_base+" created.");await refreshFromSource(true);}catch(e){er.textContent=e.message;er.hidden=false;}}
+function newLoanForm(){if(needConn())return;openOv("New loan / account",`
+  <div class="row"><div style="flex:2;min-width:160px"><label class="f">Member</label><select id="nlMember">${memberOpts()}</select></div><div style="flex:1;min-width:90px"><label class="f">Type/suffix</label><input id="nlType" placeholder="LN1"></div></div>
+  <div class="row" style="margin-top:8px"><div style="flex:1;min-width:120px"><label class="f">Kind</label><select id="nlKind"><option value="loan">Loan</option><option value="share">Share / deposit</option><option value="certificate">Certificate</option></select></div><div style="flex:2;min-width:150px"><label class="f">Product</label><input id="nlProduct" placeholder="Auto Loan"></div></div>
+  <div class="row" style="margin-top:8px"><div style="flex:1;min-width:90px"><label class="f">G/L account</label><input id="nlGl" placeholder="701.00"></div><div style="flex:1;min-width:90px"><label class="f">Balance</label><input id="nlBal" type="number" step="0.01"></div><div style="flex:1;min-width:80px"><label class="f">Rate %</label><input id="nlRate" type="number" step="0.01"></div></div>
+  <div class="chip crit" id="nlErr" hidden style="margin-top:10px"></div>
+  <div class="flow" style="margin-top:14px;justify-content:flex-end"><button class="btn ghost" onclick="closeOv()">Cancel</button><button class="btn" onclick="saveNewLoan()">Create</button></div>`);}
+async function saveNewLoan(){const kind=el("nlKind").value;const b={member_base:el("nlMember").value,acct_type:el("nlType").value.trim()||(kind==='loan'?'LN':'000'),kind,product:el("nlProduct").value.trim(),gl_account:el("nlGl").value.trim(),balance:+el("nlBal").value||0,rate:el("nlRate").value?+el("nlRate").value:null};
+  try{await apiReq(kind==='loan'?"/loans":"/accounts","POST",b);closeOv();toast("Account created.");await refreshFromSource(true);}catch(e){el("nlErr").textContent=e.message;el("nlErr").hidden=false;}}
+function txnAcctOpts(){return (DB.accounts||[]).map(a=>`<option value="${esc(a.acctNo)}">${esc(a.acctNo)} · ${esc((memberOf(a.memberAcct)||{}).name||a.memberAcct)} · ${esc(a.product)}</option>`).join("");}
+function newTxnForm(){if(needConn())return;if(!(DB.accounts||[]).length){toast("No accounts loaded — Refresh first.");return;}openOv("New transaction",`
+  <div><label class="f">Account</label><select id="ntAcct">${txnAcctOpts()}</select></div>
+  <div class="row" style="margin-top:8px"><div style="flex:1;min-width:110px"><label class="f">Date</label><input id="ntDate" type="date"></div><div style="flex:1;min-width:110px"><label class="f">Type</label><select id="ntType"><option>deposit</option><option>withdrawal</option><option>payment</option><option>fee</option><option>dividend</option><option>charge</option></select></div><div style="flex:1;min-width:120px"><label class="f">Amount (− debit)</label><input id="ntAmt" type="number" step="0.01"></div></div>
+  <div style="margin-top:8px"><label class="f">Description</label><input id="ntDesc" placeholder="e.g. ACH deposit"></div>
+  <div class="chip crit" id="ntErr" hidden style="margin-top:10px"></div>
+  <div class="flow" style="margin-top:14px;justify-content:flex-end"><button class="btn ghost" onclick="closeOv()">Cancel</button><button class="btn" onclick="saveNewTxn()">Post transaction</button></div>`);}
+async function saveNewTxn(){const b={acct_id:el("ntAcct").value,posted_date:el("ntDate").value,type:el("ntType").value,amount:+el("ntAmt").value,description:el("ntDesc").value.trim()};
+  const er=el("ntErr");if(isNaN(b.amount)||b.amount===0){er.textContent="Enter a non-zero amount.";er.hidden=false;return;}
+  try{const r=await apiReq("/transactions","POST",b);closeOv();toast("Posted. New balance "+money(r.account_balance));await refreshFromSource(true);}catch(e){er.textContent=e.message;er.hidden=false;}}
+async function viewHistory(){if(needConn())return;try{const rows=await apiReq("/history","GET");openOv("Database change history",`<div class="muted" style="font-size:12.5px;margin-bottom:8px">Most recent inserts and updates saved to the database, newest first.</div><div class="tbl-wrap"><table><thead><tr><th>When</th><th>Table</th><th>Record</th><th>Change</th><th>By</th></tr></thead><tbody>${rows.map(h=>`<tr><td class="mono">${esc(new Date(h.changed_at).toLocaleString())}</td><td>${esc(h.table_name)}</td><td class="mono">${esc(h.record_id)}</td><td><span class="chip ${h.op==='INSERT'?'good':(h.op==='UPDATE'||h.op==='UPSERT'?'warn':'mut')}">${esc(h.op)}</span></td><td>${esc(h.changed_by)}</td></tr>`).join("")||'<tr><td colspan=5 class="muted" style="text-align:center;padding:14px">No changes yet.</td></tr>'}</tbody></table></div>`);}catch(e){toast("History failed: "+e.message);}}
 function applyLivePayload(d){
   if(Array.isArray(d.gl))DB.gl=d.gl.map(a=>({acct:String(a.acct||a.account||"").trim(),name:String(a.name||a.description||"").trim(),section:a.section?normSection(a.section):guessSection(String(a.acct||""),String(a.name||"")),balance:+(a.balance||0),contra:+(a.balance||0)<0}));
   if(Array.isArray(d.members))DB.members=d.members;
@@ -627,7 +657,7 @@ function renderImport(){
     <div class="flow" style="justify-content:space-between"><h3 style="font-size:15px">⟳ Live data connection</h3>${c.lastSync?`<span class="chip good">Last sync ${esc(timeAgo(c.lastSync))}</span>`:(c.url?'<span class="chip warn">Configured · not yet synced</span>':'<span class="chip mut">Not connected</span>')}</div>
     <div class="muted" style="font-size:12.5px;margin:4px 0 12px">Point the dashboard at your CU*Answers connector endpoint (the Nexus API behind your secure proxy/Worker). <b>Refresh</b> pulls the current balances, members and accounts into every tab; turn on auto-refresh to keep it current.</div>
     <div class="row">
-      <div style="flex:2;min-width:230px"><label class="f">Connector URL</label><input id="connUrl" value="${esc(c.url||'')}" placeholder="https://hhfcu-connector.workers.dev/data"></div>
+      <div style="flex:2;min-width:230px"><label class="f">Connector base URL</label><input id="connUrl" value="${esc(c.url||'')}" placeholder="https://heritage-hub-data-api.fern-swift.workers.dev"></div>
       <div style="flex:1;min-width:150px"><label class="f">Access token (optional)</label><input id="connTok" type="password" value="${esc(c.token||'')}" placeholder="Bearer token"></div>
     </div>
     <div class="row" style="margin-top:11px;align-items:center">
@@ -637,8 +667,14 @@ function renderImport(){
       <button class="btn ghost sm" onclick="saveConnection()">Save connection</button>
       <button class="btn sm" onclick="refreshFromSource(true)">⟳ Refresh now</button>
     </div>
-    <div class="note" style="margin-top:12px"><b>The connector returns JSON</b> (CORS-enabled), any sections present get refreshed: <span class="mono">{ period, gl:[{acct,name,section,balance}], members:[], accounts:[{memberAcct,type,product,glAcct,balance,rate}], bank:{}, fincen:{} }</span>. Keep CU*Answers credentials inside the connector, never in the browser.${d.sample?' <b>Showing sample data</b> until the connector is set and refreshed.':''}</div>
+    <div class="note" style="margin-top:12px"><b>The Heritage Hub database is connected</b> (Cloudflare D1 + API). Enter the <b>access token</b> above and press <b>Refresh</b> to pull live data; it persists members, accounts, loans, transactions and per-period GL, keeps full change history, and is the store that the CU*Answers feed writes into. ${d.sample?'<b>Showing sample data</b> until you enter the token and refresh.':'Live from the database.'}</div>
   </div>
+
+  ${SESSION&&SESSION.role==='admin'?`<div class="card" style="margin-bottom:16px;border-left:4px solid var(--accent)">
+    <div class="flow" style="justify-content:space-between"><h3 style="font-size:15px">＋ Add records to the database</h3><span class="chip ${apiBase()&&c.token?'good':'mut'}">${apiBase()&&c.token?'DB connected':'Connect to enable'}</span></div>
+    <div class="muted" style="font-size:12.5px;margin:4px 0 12px">New records save to the Heritage Hub database (with full change history) and appear across every tab after refresh.</div>
+    <div class="flow"><button class="btn sm" onclick="newMemberForm()">＋ New member</button><button class="btn sm" onclick="newLoanForm()">＋ New loan / account</button><button class="btn sm" onclick="newTxnForm()">＋ New transaction</button><button class="btn ghost sm" onclick="viewHistory()">Change history</button></div>
+  </div>`:''}
 
   <div class="grid g2">
     ${importCard("trial","Trial Balance / GL",d.gl.length+" accounts")}
